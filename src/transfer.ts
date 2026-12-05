@@ -4,20 +4,20 @@
  * This is the "Continue in Codex" / ChatGPT-mode analog, and like Codex it is
  * a CONTEXT HANDOFF rather than a raw replay: the exploration-phase web
  * conversation is distilled (via the harness LLM) into an executable task
- * brief — the execution-phase state representation the agent actually needs —
+ * brief â€” the execution-phase state representation the agent actually needs â€”
  * and that brief seeds a fresh harness session. The raw transcript is kept as
  * the fallback when distillation is unavailable.
  *
  * Two targets:
- *  - new harness session — a COLD persisted session seeded with the distilled
+ *  - new harness session â€” a COLD persisted session seeded with the distilled
  *    brief (or raw transcript), so it shows up in the GUI list and resumes;
- *  - workspace file — the raw transcript rendered to markdown in the target
+ *  - workspace file â€” the raw transcript rendered to markdown in the target
  *    project directory, so any agent can read it with file tools.
  *
  * Session creation writes directly through the session-persistence backend
  * (`sessionPersistence.create` + `append`), NOT `ctx.sessions.create()`:
  * the store's `create` produces a LIVE session owned by the calling fiber,
- * which the GUI then refuses to resume ("cannot prepare … while it is live").
+ * which the GUI then refuses to resume ("cannot prepare â€¦ while it is live").
  * A cold persisted session is exactly what the GUI's resume path expects.
  */
 
@@ -34,7 +34,39 @@ import type { Workspace, WorkspaceId, WorkspaceRegistry } from '@deepseek-ai/dsh
 import type { TransferMode, WebChatMessage, WebChatTranscript } from './protocol.ts'
 
 /** Role label used in rendered transcripts. */
-const ROLE_LABEL: Record<'user' | 'assistant', string> = { user: '用户', assistant: 'DeepSeek（网页端）' }
+const ROLE_LABEL: Record<'user' | 'assistant', string> = { user: 'ç”¨æˆ·', assistant: 'DeepSeekï¼ˆç½‘é¡µç«¯ï¼‰' }
+
+/**
+ * The dsh 0.2.2 session-persistence handle: `create`/`open` return one of these
+ * per session and the log writes go through it (`load`/`append(id, ...)` on the
+ * service are gone). Declared locally so the package keeps compiling against the
+ * older @deepseek-ai dev types while targeting newer dsh at runtime.
+ */
+interface SessionHandleApi {
+  read(offset?: number, length?: number): Promise<{ events: readonly SessionEvent[] }>
+  append(events: readonly SessionEvent[]): Promise<unknown>
+  flush(): Promise<void>
+  close(): Promise<void>
+}
+
+/** The session-persistence service shape this plugin needs (dsh 0.2.2+). */
+interface SessionPersistenceApi {
+  create(header: SessionHeader): Promise<SessionHandleApi>
+  open(id: SessionId, access: 'write'): Promise<SessionHandleApi>
+}
+
+/** Narrow `ctx.get('sessionPersistence')` to the handle-based API. */
+function persistenceOf(ctx: Context): SessionPersistenceApi | undefined {
+  return ctx.get('sessionPersistence') as unknown as SessionPersistenceApi | undefined
+}
+
+/**
+ * The producer-owned message source dsh 0.2.2 (session format v4) requires.
+ * Typed through the legacy `{ kind: 'plugin' }` shape because the pinned
+ * @deepseek-ai dev types predate the `plugin:<name>` kinds; the runtime value is
+ * what the v4 validator reads.
+ */
+const PRODUCER_SOURCE = { kind: 'plugin:webchat' } as unknown as { kind: 'plugin'; plugin: string }
 
 /** Remove the collapsible R1 reasoning block(s) from reply markdown. */
 function stripThinking(markdown: string): string {
@@ -53,14 +85,14 @@ export function renderMessagesMarkdown(messages: WebChatMessage[], options?: { e
     const content = (excludeThinking ? stripThinking(message.content) : message.content).trim()
     lines.push(`## ${ROLE_LABEL[message.role]}`)
     lines.push('')
-    lines.push(content === '' ? '（无内容）' : content)
+    lines.push(content === '' ? 'ï¼ˆæ— å†…å®¹ï¼‰' : content)
     if (message.attachments !== undefined && message.attachments.length > 0) {
       lines.push('')
-      lines.push(`> 📎 图片附件：${message.attachments.join('、')}`)
+      lines.push(`> ðŸ“Ž å›¾ç‰‡é™„ä»¶ï¼š${message.attachments.join('ã€')}`)
     }
     if (message.error !== undefined) {
       lines.push('')
-      lines.push(`> ⚠️ 该条回复可能不完整：${message.error}`)
+      lines.push(`> âš ï¸ è¯¥æ¡å›žå¤å¯èƒ½ä¸å®Œæ•´ï¼š${message.error}`)
     }
     lines.push('')
   }
@@ -70,13 +102,13 @@ export function renderMessagesMarkdown(messages: WebChatMessage[], options?: { e
 /** Render one transcript to markdown for harness consumption. */
 export function renderTranscriptMarkdown(transcript: WebChatTranscript, options?: { excludeThinking?: boolean }): string {
   const lines: string[] = []
-  lines.push(`# 网页端对话记录：${transcript.title}`)
+  lines.push(`# ç½‘é¡µç«¯å¯¹è¯è®°å½•ï¼š${transcript.title}`)
   lines.push('')
-  lines.push(`- 来源：DeepSeek 网页端（chat.deepseek.com）· 模型 ${transcript.model}`)
-  lines.push(`- 开始时间：${new Date(transcript.createdAt).toLocaleString()}`)
-  lines.push(`- 消息数：${transcript.messages.length}`)
+  lines.push(`- æ¥æºï¼šDeepSeek ç½‘é¡µç«¯ï¼ˆchat.deepseek.comï¼‰Â· æ¨¡åž‹ ${transcript.model}`)
+  lines.push(`- å¼€å§‹æ—¶é—´ï¼š${new Date(transcript.createdAt).toLocaleString()}`)
+  lines.push(`- æ¶ˆæ¯æ•°ï¼š${transcript.messages.length}`)
   lines.push('')
-  lines.push('> 以下内容由 dsh-webchat 插件从 DeepSeek 网页端会话导出。')
+  lines.push('> ä»¥ä¸‹å†…å®¹ç”± dsh-webchat æ’ä»¶ä»Ž DeepSeek ç½‘é¡µç«¯ä¼šè¯å¯¼å‡ºã€‚')
   lines.push('')
   const body = renderMessagesMarkdown(transcript.messages, options)
   if (body !== '') lines.push(body)
@@ -85,21 +117,21 @@ export function renderTranscriptMarkdown(transcript: WebChatTranscript, options?
 
 /**
  * Framing that turns the distilled brief into established context for the
- * agent — the analog of Codex's "another model started to solve this problem
+ * agent â€” the analog of Codex's "another model started to solve this problem
  * and produced a summary; use it to build on the work already done".
  */
-export const HANDOFF_PREAMBLE = '这是一次从 DeepSeek 网页端会话（chat.deepseek.com）转来的上下文交接。下面的任务简报已把该对话提炼为可执行的任务上下文——把它当作既定目标与背景，直接在其基础上继续，不要复述。'
+export const HANDOFF_PREAMBLE = 'è¿™æ˜¯ä¸€æ¬¡ä»Ž DeepSeek ç½‘é¡µç«¯ä¼šè¯ï¼ˆchat.deepseek.comï¼‰è½¬æ¥çš„ä¸Šä¸‹æ–‡äº¤æŽ¥ã€‚ä¸‹é¢çš„ä»»åŠ¡ç®€æŠ¥å·²æŠŠè¯¥å¯¹è¯æç‚¼ä¸ºå¯æ‰§è¡Œçš„ä»»åŠ¡ä¸Šä¸‹æ–‡â€”â€”æŠŠå®ƒå½“ä½œæ—¢å®šç›®æ ‡ä¸ŽèƒŒæ™¯ï¼Œç›´æŽ¥åœ¨å…¶åŸºç¡€ä¸Šç»§ç»­ï¼Œä¸è¦å¤è¿°ã€‚'
 
 /**
  * The distillation directive. Delivered as the final user message after the
  * raw transcript so the model condenses the exploration phase into the
  * execution-phase state representation. Mirrors Codex's handoff and DSH's
- * compaction checkpoint structure, tuned for "web chat → coding task".
+ * compaction checkpoint structure, tuned for "web chat â†’ coding task".
  */
 const DISTILL_INSTRUCTION = [
   'You are distilling a web-chat conversation (a user exploring and planning with a DeepSeek web model) into an executable task brief for a coding agent that will resume this work in a FRESH session WITHOUT the raw conversation.',
   '',
-  'Output EXACTLY the Markdown structure below — every section, in order, terse bullets, "(none)" for an empty section:',
+  'Output EXACTLY the Markdown structure below â€” every section, in order, terse bullets, "(none)" for an empty section:',
   '',
   '## Objective',
   '- [the concrete goal/task to execute; quote the user\'s exact wording where it matters]',
@@ -214,7 +246,7 @@ async function runDistillCall(llm: LlmRuntime, target: { provider: string; model
       model: target.model,
       messages: [createUserMessage({
         content: [{ type: 'text', text: instruction }],
-        source: { kind: 'plugin', plugin: 'webchat' },
+        source: PRODUCER_SOURCE,
       })],
       maxTokens,
       purpose: 'compaction',
@@ -255,7 +287,7 @@ export async function distillTranscriptToBrief(ctx: Context, transcript: WebChat
   let source: string
   if (chunks.length <= 1) {
     // Single shot: distill the whole transcript directly.
-    source = `${DISTILL_INSTRUCTION}\n\n--- 网页对话记录 ---\n\n${renderTranscriptMarkdown(transcript, { excludeThinking: true })}`
+    source = `${DISTILL_INSTRUCTION}\n\n--- ç½‘é¡µå¯¹è¯è®°å½• ---\n\n${renderTranscriptMarkdown(transcript, { excludeThinking: true })}`
   } else {
     // Map: summarize each chunk; a failed map falls back to a truncated raw
     // excerpt so no information is silently dropped.
@@ -265,12 +297,12 @@ export async function distillTranscriptToBrief(ctx: Context, transcript: WebChat
       const summary = await runDistillCall(
         llm,
         target,
-        `${CHUNK_SUMMARY_INSTRUCTION}\n\n--- 片段 ${i + 1} / ${chunks.length} ---\n\n${chunkMarkdown}`,
+        `${CHUNK_SUMMARY_INSTRUCTION}\n\n--- ç‰‡æ®µ ${i + 1} / ${chunks.length} ---\n\n${chunkMarkdown}`,
         chunkTokens,
       )
-      summaries.push(summary ?? `（片段 ${i + 1} 摘要失败，截取原文）\n${chunkMarkdown.slice(0, CHUNK_CHAR_BUDGET)}`)
+      summaries.push(summary ?? `ï¼ˆç‰‡æ®µ ${i + 1} æ‘˜è¦å¤±è´¥ï¼Œæˆªå–åŽŸæ–‡ï¼‰\n${chunkMarkdown.slice(0, CHUNK_CHAR_BUDGET)}`)
     }
-    source = `${DISTILL_INSTRUCTION}\n\n--- 网页对话片段摘要（共 ${chunks.length} 段，已按段摘要） ---\n\n${summaries.join('\n\n---\n\n')}`
+    source = `${DISTILL_INSTRUCTION}\n\n--- ç½‘é¡µå¯¹è¯ç‰‡æ®µæ‘˜è¦ï¼ˆå…± ${chunks.length} æ®µï¼Œå·²æŒ‰æ®µæ‘˜è¦ï¼‰ ---\n\n${summaries.join('\n\n---\n\n')}`
   }
 
   const brief = await runDistillCall(llm, target, source, maxTokens)
@@ -291,7 +323,8 @@ export function transcriptUserMessageEvent(markdown: string, seq: number): Sessi
       id: randomUUID() as MessageId,
       role: 'user',
       content: [{ type: 'text', text: markdown }],
-      source: { kind: 'plugin', plugin: 'webchat' },
+      // dsh 0.2.2 (session format v4) requires a producer-owned source kind.
+      source: PRODUCER_SOURCE,
     },
   }
 }
@@ -319,7 +352,7 @@ function normalizeSessionTitleText(text: string): string {
  * Build the durable `session/title` event that pins the transferred session's
  * display name to the web chat's title. The `session/title` type is a
  * plugin-merged extension of `SessionEventMap` (from dsh-session-title), so it
- * is not in this package's compiled `SessionEvent` union — cast through
+ * is not in this package's compiled `SessionEvent` union â€” cast through
  * `unknown`. `source.kind: 'user'` pins the title against auto-regeneration.
  */
 function transcriptTitleEvent(title: string, seq: number, time: number): SessionEvent {
@@ -339,7 +372,7 @@ function transcriptTitleEvent(title: string, seq: number, time: number): Session
 function normalizeCwd(cwd: string | undefined): string {
   const resolved = cwd === undefined || cwd === '' ? process.cwd() : cwd
   if (!resolved.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(resolved)) {
-    throw new Error(`cwd 必须是绝对路径，收到: ${resolved}`)
+    throw new Error(`cwd å¿…é¡»æ˜¯ç»å¯¹è·¯å¾„ï¼Œæ”¶åˆ°: ${resolved}`)
   }
   return resolved
 }
@@ -398,11 +431,11 @@ async function resolveTransferTarget(ctx: Context, input: TransferToSessionInput
 
   if (target?.workspaceId !== undefined && target.workspaceId !== '') {
     if (registry === undefined) {
-      throw new Error(`无法归入工作区 ${target.workspaceId}：当前部署未挂载工作区服务`)
+      throw new Error(`æ— æ³•å½’å…¥å·¥ä½œåŒº ${target.workspaceId}ï¼šå½“å‰éƒ¨ç½²æœªæŒ‚è½½å·¥ä½œåŒºæœåŠ¡`)
     }
     const workspace = registry.get(target.workspaceId as WorkspaceId)
     if (workspace === undefined) {
-      throw new Error(`工作区 ${target.workspaceId} 不存在或已删除`)
+      throw new Error(`å·¥ä½œåŒº ${target.workspaceId} ä¸å­˜åœ¨æˆ–å·²åˆ é™¤`)
     }
     return { cwd: workspace.path, workspace }
   }
@@ -412,7 +445,7 @@ async function resolveTransferTarget(ctx: Context, input: TransferToSessionInput
     try {
       cwd = await realpath(target.path)
     } catch {
-      throw new Error(`工作区路径不可用（不存在或不是目录）：${target.path}`)
+      throw new Error(`å·¥ä½œåŒºè·¯å¾„ä¸å¯ç”¨ï¼ˆä¸å­˜åœ¨æˆ–ä¸æ˜¯ç›®å½•ï¼‰ï¼š${target.path}`)
     }
     const workspace = registry === undefined ? undefined : await registry.resolveByPath(cwd).catch(() => undefined)
     return { cwd, workspace }
@@ -423,7 +456,7 @@ async function resolveTransferTarget(ctx: Context, input: TransferToSessionInput
 
 /**
  * Continue an EXISTING harness session by appending the handoff as a fresh
- * user message — the "same task, another web round" resume path. The session's
+ * user message â€” the "same task, another web round" resume path. The session's
  * stored log is loaded (which also durably closes any crash-orphaned turn) to
  * learn the next contiguous seq and turn number, then an open turn is appended
  * carrying the message; the resume loop closes the open turn and claims the
@@ -431,12 +464,21 @@ async function resolveTransferTarget(ctx: Context, input: TransferToSessionInput
  * or header is created, so the target keeps its cwd/title/workspace.
  */
 async function appendToExistingSession(ctx: Context, sessionId: string, markdown: string, distilled: boolean): Promise<TransferToSessionResult> {
-  const persistence = ctx.get('sessionPersistence')
+  const persistence = persistenceOf(ctx)
   if (persistence === undefined) {
-    throw new Error('未找到会话持久化后端，无法延续已有会话')
+    throw new Error('æœªæ‰¾åˆ°ä¼šè¯æŒä¹…åŒ–åŽç«¯ï¼Œæ— æ³•å»¶ç»­å·²æœ‰ä¼šè¯')
   }
   const id = SessionId(sessionId)
-  const inspection = await persistence.load(id)
+  // dsh 0.2.2: persistence returns a per-session handle (open/read/append/close);
+  // the service itself no longer exposes load()/append(id, ...).
+  const handle = await persistence.open(id, 'write')
+  let inspection: Awaited<ReturnType<typeof handle.read>>
+  try {
+    inspection = await handle.read()
+  } catch (error) {
+    await handle.close().catch(() => undefined)
+    throw error
+  }
 
   let nextSeq = 0
   let maxTurn = 0
@@ -455,7 +497,12 @@ async function appendToExistingSession(ctx: Context, sessionId: string, markdown
     { type: 'step/start', seq: nextSeq + 1, time: now, data: { turn, step: 1 } },
     transcriptUserMessageEvent(markdown, nextSeq + 2),
   ]
-  await persistence.append(id, appended)
+  try {
+    await handle.append(appended)
+    await handle.flush()
+  } finally {
+    await handle.close().catch(() => undefined)
+  }
 
   return { sessionId, distilled, attached: false }
 }
@@ -481,7 +528,7 @@ export async function transferToHarnessSession(ctx: Context, input: TransferToSe
   if (shouldDistill) {
     const result = await distillTranscriptToBrief(ctx, input.transcript, config)
     if (result !== undefined) {
-      seedMarkdown = `${HANDOFF_PREAMBLE}\n\n${result.brief}\n\n> （已由 ${result.provider}/${result.model} 从网页对话蒸馏生成）`
+      seedMarkdown = `${HANDOFF_PREAMBLE}\n\n${result.brief}\n\n> ï¼ˆå·²ç”± ${result.provider}/${result.model} ä»Žç½‘é¡µå¯¹è¯è’¸é¦ç”Ÿæˆï¼‰`
       distilled = true
     }
   }
@@ -494,7 +541,8 @@ export async function transferToHarnessSession(ctx: Context, input: TransferToSe
   const target = await resolveTransferTarget(ctx, input)
   const id = SessionId(`session-${randomUUID()}`)
   const createdAt = Date.now()
-  const header: SessionHeader = { version: SESSION_FORMAT_VERSION, id, createdAt, cwd: target.cwd, delegationDepth: 0 }
+  // dsh 0.2.2 requires isSeeded on a v4 header (unseeded: events are appended after).
+  const header = { version: SESSION_FORMAT_VERSION, id, createdAt, cwd: target.cwd, isSeeded: false, delegationDepth: 0 } as unknown as SessionHeader
 
   // Seed the handoff message, then pin the display name to the web chat's
   // title (seq 1, immediately after the seed) so the GUI list shows the chat
@@ -504,14 +552,19 @@ export async function transferToHarnessSession(ctx: Context, input: TransferToSe
   const events: SessionEvent[] = [seedEvent]
   if (title !== '') events.push(transcriptTitleEvent(title, seedEvent.seq + 1, seedEvent.time))
 
-  const persistence = ctx.get('sessionPersistence')
+  const persistence = persistenceOf(ctx)
   if (persistence !== undefined) {
-    // Cold path: register metadata, then persist the seed + title events.
+    // Cold path: create the stored session, then append the seed + title events.
     // `append`'s contiguous-seq contract starts at 0 for a fresh session,
     // matching the seed event's seq. `session/end-seed` is re-added on resume,
     // so it is not written here.
-    await persistence.create(header)
-    await persistence.append(id, events)
+    const handle = await persistence.create(header)
+    try {
+      await handle.append(events)
+      await handle.flush()
+    } finally {
+      await handle.close().catch(() => undefined)
+    }
   } else {
     // No persistence backend mounted (the deployment has no resume path).
     ctx.sessions.create(id, { meta: { cwd: target.cwd }, seed: events })
