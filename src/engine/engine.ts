@@ -570,7 +570,13 @@ export class DeepSeekWebEngine {
           break
         } catch (error) {
           lastError = error
+          // disposeBrowser() resets loginMode, so a failed candidate (e.g. the
+          // 'chrome' channel when only Edge is installed) made the next
+          // candidate launch headless — the login window was then invisible
+          // while open-login still reported ok: true.
+          const wasLogin = this.loginMode
           await this.disposeBrowser()
+          this.loginMode = wasLogin
         }
       }
       if (lastError !== undefined) {
