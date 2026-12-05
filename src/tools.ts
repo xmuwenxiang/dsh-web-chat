@@ -22,6 +22,7 @@ function errorCodeHint(code: WebChatErrorCode | undefined): string {
     case 'PAGE_CHANGED': return '页面/协议疑似改版：请升级 dsh-webchat 插件。'
     case 'TIMEOUT': return '生成超时：可稍后重试。'
     case 'NETWORK': return '网络/浏览器错误：请检查网络或浏览器是否可用。'
+    case 'STALL': return '网页端长时间没有输出：插件已自动重启浏览器并重试过一次。'
     default: return ''
   }
 }

@@ -60,6 +60,10 @@ export interface Config {
   browserHeadless?: boolean
   /** Max ms to wait for a web reply. */
   replyTimeoutMs?: number
+  /** No new output for this many ms counts as stalled (default 45000). */
+  stallTimeoutMs?: number
+  /** Self-heal a stalled page by restarting the browser and resubmitting once (default true). */
+  autoRecover?: boolean
   /** Data directory override (tests). */
   dataDir?: string
   /** When true (default), distill the transcript into an executable task brief before transfer. */
@@ -82,6 +86,8 @@ export const Config: z<Config> = z.object({
   browserProxy: z.string().default('direct'),
   browserHeadless: z.boolean().default(true),
   replyTimeoutMs: z.number().default(180_000),
+  stallTimeoutMs: z.number().default(45_000),
+  autoRecover: z.boolean().default(true),
   dataDir: z.string().default(''),
   transferDistill: z.boolean().default(true),
   transferProvider: z.string().default(''),
@@ -110,6 +116,8 @@ function engineConfigOf(resolve: () => Config): ConstructorParameters<typeof Dee
     proxy: value.browserProxy,
     headless: value.browserHeadless,
     replyTimeoutMs: value.replyTimeoutMs,
+    stallTimeoutMs: value.stallTimeoutMs ?? 45_000,
+    autoRecover: value.autoRecover !== false,
   }
 }
 
@@ -134,6 +142,8 @@ export function apply(ctx: Context, config?: Config): void {
     browserProxy: current().browserProxy ?? 'direct',
     browserHeadless: current().browserHeadless ?? true,
     replyTimeoutMs: current().replyTimeoutMs ?? 180_000,
+    stallTimeoutMs: current().stallTimeoutMs ?? 45_000,
+    autoRecover: current().autoRecover ?? true,
     dataDir: current().dataDir ?? '',
     transferDistill: current().transferDistill ?? true,
     transferProvider: current().transferProvider ?? '',

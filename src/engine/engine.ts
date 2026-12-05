@@ -42,6 +42,10 @@ export interface WebChatEngineConfig {
   headless?: boolean
   /** Max seconds to wait for a reply before returning the partial. */
   replyTimeoutMs?: number
+  /** No new output for this long counts as stalled (default 45 s). */
+  stallTimeoutMs?: number
+  /** Self-heal a stalled page: restart the browser and resubmit once (default true). */
+  autoRecover?: boolean
   /** DeepSeek web origin. */
   baseUrl?: string
 }
@@ -1036,11 +1040,10 @@ export class DeepSeekWebEngine {
       if (!wait) {
         // Fire-and-forget for the GUI: the background loop streams into the
         // transcript; the panel polls /state and renders live.
-        void this.streamReply(chat.id, assistantId)
+        void this.runReplyWithRecovery(chat.id, assistantId, text, images, 0)
         return { ok: true, chatId: chat.id }
       }
-      const result = await this.streamReply(chat.id, assistantId)
-      return result
+      return await this.runReplyWithRecovery(chat.id, assistantId, text, images, 0)
     } catch (error) {
       const message = `发送失败：${String(error)}`
       this.setLastError(message)
@@ -1059,6 +1062,10 @@ export class DeepSeekWebEngine {
     this.busy = true
     const started = Date.now()
     const timeout = this.config.replyTimeoutMs ?? DEFAULT_TIMEOUT_MS
+    // Self-heal: a page that produces no new output for stallTimeoutMs is
+    // treated as stalled, so the caller can restart the browser and resubmit.
+    const stallMs = Math.max(5_000, this.config.stallTimeoutMs ?? 45_000)
+    let lastProgressAt = Date.now()
     let replyMarkdown = ''
     let replyError: string | undefined
     let replyCode: WebChatErrorCode | undefined
@@ -1095,6 +1102,7 @@ export class DeepSeekWebEngine {
           // Primary: parse the teed SSE stream.
           const parsed = parseStreamReply(capture.text)
           if (parsed.markdown !== '') {
+            if (parsed.markdown !== replyMarkdown) lastProgressAt = Date.now()
             replyMarkdown = parsed.markdown
             this.store.upsertMessage(chatId, {
               id: assistantId, role: 'assistant', content: replyMarkdown, ts: Date.now(),
@@ -1115,6 +1123,7 @@ export class DeepSeekWebEngine {
           const dom = await domSnapshot()
           if (dom.markdown !== '') {
             if (dom.markdown !== lastDom) {
+              lastProgressAt = Date.now()
               lastDom = dom.markdown
               domStable = 0
               replyMarkdown = dom.markdown
@@ -1126,6 +1135,11 @@ export class DeepSeekWebEngine {
             })
           }
           if (replyMarkdown !== '' && domStable >= 3) break
+        }
+        if (Date.now() - lastProgressAt > stallMs) {
+          replyError = `网页端在 ${Math.round(stallMs / 1_000)} 秒内没有新输出，已停止等待`
+          replyCode = 'STALL'
+          break
         }
         await this.page.waitForTimeout(350)
       }
@@ -1160,6 +1174,56 @@ export class DeepSeekWebEngine {
     } finally {
       this.busy = false
     }
+  }
+
+  /**
+   * Run the reply loop and self-heal a stalled page: when the page produces no
+   * new output for stallTimeoutMs, restart the browser and resubmit the same
+   * message once (config autoRecover), instead of leaving the panel hanging
+   * until the full replyTimeoutMs.
+   */
+  private async runReplyWithRecovery(
+    chatId: string,
+    assistantId: string,
+    text: string,
+    images: string[] | undefined,
+    attempt: number,
+  ): Promise<SendResult> {
+    const result = await this.streamReply(chatId, assistantId)
+    const autoRecover = this.config.autoRecover !== false
+    if (result.code !== 'STALL' || !autoRecover || attempt >= 1) return result
+    try {
+      await this.disposeBrowser().catch(() => undefined)
+      await this.ensureBrowser()
+      await this.resubmitText(text, images)
+    } catch (error) {
+      const message = `自动恢复失败：${String(error)}`
+      this.setLastError(message, 'STALL')
+      return { ok: false, chatId, error: message, code: 'STALL' }
+    }
+    this.setLastError(undefined)
+    return await this.runReplyWithRecovery(chatId, assistantId, text, images, attempt + 1)
+  }
+
+  /** Re-type and resubmit the current message after a browser restart. */
+  private async resubmitText(text: string, images: string[] | undefined): Promise<void> {
+    const page = this.page
+    if (page === undefined) throw new Error('浏览器未启动')
+    const composer = await this.composerLocator()
+    await composer.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => undefined)
+    await composer.click({ timeout: 5_000 }).catch(() => undefined)
+    await composer.fill(text, { timeout: 10_000 }).catch(async () => {
+      await composer.type(text, { delay: 5 })
+    })
+    if (images !== undefined && images.length > 0) {
+      const attach = await this.attachImages(images)
+      if (!attach.ok) throw new Error(attach.error ?? '图片上传失败')
+    }
+    await page.evaluate(() => {
+      const w = window as unknown as { __wcStream?: StreamCapture }
+      w.__wcStream = { text: '', done: false, started: false, status: 0, error: '' }
+    }).catch(() => undefined)
+    await page.keyboard.press('Enter')
   }
 
   /** Start a new chat on the web page (best effort) + a fresh local transcript. */

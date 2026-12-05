@@ -41,7 +41,7 @@ export interface WebChatTranscript {
  * needs an upgrade; TIMEOUT → generation exceeded the reply window; NETWORK →
  * browser launch / HTTP / connectivity failure.
  */
-export type WebChatErrorCode = 'NEED_LOGIN' | 'PAGE_CHANGED' | 'TIMEOUT' | 'NETWORK'
+export type WebChatErrorCode = 'NEED_LOGIN' | 'PAGE_CHANGED' | 'TIMEOUT' | 'NETWORK' | 'STALL'
 
 /** Coarse engine state for the panel. */
 export type EngineState = 'stopped' | 'launching' | 'ready' | 'error'
